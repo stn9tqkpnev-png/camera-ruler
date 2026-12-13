@@ -24,8 +24,8 @@ cat > AndroidManifest.xml <<'EOF_0'
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.workbenchnote.arruler"
-    android:versionCode="78"
-    android:versionName="1.0">
+    android:versionCode="79"
+    android:versionName="1.1">
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-feature android:name="android.hardware.camera.ar" android:required="true" />
@@ -960,8 +960,8 @@ public class MainActivity extends Activity {
 
         private int maxPoints() {
             switch (mode) {
-                case "line": case "height": case "rectangle": case "circle": return 2;
-                case "angle": return 3;
+                case "line": case "height": case "circle": return 2;
+                case "angle": case "rectangle": return 3;
                 case "distance": return 1;
                 case "volume": return 4;
                 default: return Integer.MAX_VALUE;
@@ -1365,17 +1365,21 @@ public class MainActivity extends Activity {
                     break;
                 }
                 case "rectangle": {
-                    float[] b = n >= 2 ? pts.get(1) : prov;
-                    if (n >= 1 && b != null) {
+                    if (n == 1 && prov != null) {
+                        segments.add(pts.get(0)); segments.add(prov);
+                        segmentLabel(items, mvp, pts.get(0), prov);
+                    }
+                    if (n >= 2) {
                         float[] a = pts.get(0);
-                        float[][] axes = planeAxes(anchorAxes.get(0)[1]);
-                        float[] u = axes[0];
-                        float[] v = axes[1];
-                        float[] d = sub(b, a);
-                        float du = dot(d, u);
-                        float dv = dot(d, v);
+                        float[] uVec = sub(pts.get(1), a);
+                        float w = length(uVec);
+                        float[] u = normalize(uVec);
+                        float[] normal = anchorAxes.get(0)[1];
+                        float[] v = normalize(cross(normal, u));
+                        float[] c = n >= 3 ? pts.get(2) : prov;
+                        float dv = c != null ? dot(sub(c, a), v) : 0;
                         float[] c1 = a;
-                        float[] c2 = add(a, scale(u, du));
+                        float[] c2 = add(a, scale(u, w));
                         float[] c3 = add(c2, scale(v, dv));
                         float[] c4 = add(a, scale(v, dv));
                         float[][] corners = {c1, c2, c3, c4};
@@ -1384,13 +1388,12 @@ public class MainActivity extends Activity {
                             segments.add(corners[(i + 1) % 4]);
                             segmentLabel(items, mvp, corners[i], corners[(i + 1) % 4]);
                         }
-                        float w = Math.abs(du);
                         float h = Math.abs(dv);
                         float perimeter = 2 * (w + h);
                         double area = (double) w * h;
                         addLabel(items, mvp,
                                 "P = " + fmt(perimeter) + "  S = " + fmtArea(area), c3, true);
-                        result = "長方形: " + fmt(w) + " × " + fmt(h)
+                        result = "長方形: " + fmt(w) + " \u00d7 " + fmt(h)
                                 + " / P = " + fmt(perimeter) + " / S = " + fmtArea(area);
                     }
                     break;
@@ -1925,7 +1928,7 @@ echo "== ビルド =="
 rm -rf gen obj dexout res.zip base.apk aligned.apk
 mkdir gen obj dexout
 aapt2 compile --no-crunch --dir res -o res.zip
-aapt2 link -o base.apk -I "$AJ" --manifest AndroidManifest.xml res.zip --java gen --min-sdk-version 24 --target-sdk-version 34 --version-code 78 --version-name 1.0
+aapt2 link -o base.apk -I "$AJ" --manifest AndroidManifest.xml res.zip --java gen --min-sdk-version 24 --target-sdk-version 34 --version-code 79 --version-name 1.1
 javac -encoding UTF-8 -source 8 -target 8 -cp "$AJ:arcore-classes.jar" -d obj $(find src gen -name '*.java')
 d8 --release --min-api 24 --lib "$AJ" --output dexout $(find obj -name '*.class') arcore-classes.jar
 zip -qj base.apk dexout/classes.dex
