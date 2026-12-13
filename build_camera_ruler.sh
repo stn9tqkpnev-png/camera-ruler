@@ -24,8 +24,8 @@ cat > AndroidManifest.xml <<'EOF_0'
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.workbenchnote.arruler"
-    android:versionCode="79"
-    android:versionName="1.1">
+    android:versionCode="83"
+    android:versionName="1.5">
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-feature android:name="android.hardware.camera.ar" android:required="true" />
@@ -434,7 +434,7 @@ public class MainActivity extends Activity {
         }
         if (finishButton != null) {
             finishButton.setVisibility(
-                    "polyline".equals(mode) || "area".equals(mode)
+                    "polyline".equals(mode) || "area".equals(mode) || "volume".equals(mode)
                             ? View.VISIBLE : View.GONE);
         }
     }
@@ -926,11 +926,13 @@ public class MainActivity extends Activity {
         private volatile boolean centerRequested = false;
         private volatile boolean undoRequested = false;
         volatile boolean finished = false;
+        volatile int volumeStage = 0; // 0:底面 1:底面確定待ち 2:高さ調整 3:完了
         private final float[] proj = new float[16];
         private final float[] view = new float[16];
 
         void reset() {
             finished = false;
+            volumeStage = 0;
             centerRequested = false;
             undoRequested = false;
             pointCount = 0;
@@ -946,10 +948,20 @@ public class MainActivity extends Activity {
 
         void undo() {
             finished = false;
+            if (volumeStage > 0) volumeStage--;
             undoRequested = true;
         }
 
         void finishMeasurement() {
+            if ("volume".equals(mode) && volumeStage == 0 && pointCount >= 4) {
+                volumeStage = 2;
+                smoothedProv = null;
+                return;
+            }
+            if ("volume".equals(mode) && volumeStage == 2) {
+                centerRequested = true;
+                return;
+            }
             finished = true;
             smoothedProv = null;
         }
@@ -963,7 +975,7 @@ public class MainActivity extends Activity {
                 case "line": case "height": case "circle": return 2;
                 case "angle": case "rectangle": return 3;
                 case "distance": return 1;
-                case "volume": return 4;
+                case "volume": return 5;
                 default: return Integer.MAX_VALUE;
             }
         }
@@ -1037,8 +1049,9 @@ public class MainActivity extends Activity {
                 addPoint(frame);
             }
             float[] provisional = null;
-            if (!finished && anchors.size() < maxPoints()) {
-                if (("volume".equals(mode) && anchors.size() == 3)
+            if (!finished && anchors.size() < maxPoints()
+                    && !("volume".equals(mode) && volumeStage == 0 && anchors.size() >= 4)) {
+                if (("volume".equals(mode) && volumeStage == 2)
                         || ("height".equals(mode) && anchors.size() == 1)) {
                     provisional = heightPoint(frame);
                 } else {
@@ -1135,7 +1148,7 @@ public class MainActivity extends Activity {
         }
 
         private void addPoint(Frame frame) {
-            if (("volume".equals(mode) && anchors.size() == 3)
+            if (("volume".equals(mode) && volumeStage == 2)
                     || ("height".equals(mode) && anchors.size() == 1)) {
                 float[] point = heightPoint(frame);
                 if (point == null) {
@@ -1147,7 +1160,11 @@ public class MainActivity extends Activity {
                         new Pose(point, new float[]{0, 0, 0, 1})));
                 anchorAxes.add(new float[][]{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}});
                 pointCount = anchors.size();
-                        return;
+                if ("volume".equals(mode)) {
+                    volumeStage = 3;
+                    finished = true;
+                }
+                return;
             }
             HitResult hit = bestHit(frame, width / 2f, height / 2f);
             if (hit == null) {
@@ -1161,6 +1178,8 @@ public class MainActivity extends Activity {
                 anchorAxes.clear();
                 pointCount = 0;
                 summary = "";
+                volumeStage = 0;
+                finished = false;
                 return;
             }
             Pose hitPose = hit.getHitPose();
@@ -1487,55 +1506,52 @@ public class MainActivity extends Activity {
                     break;
                 }
                 case "volume": {
-                    float[] dPoint = n >= 4 ? pts.get(3) : (n == 3 ? prov : null);
-                    if (n >= 2) {
-                        segments.add(pts.get(0)); segments.add(pts.get(1));
-                        segmentLabel(items, mvp, pts.get(0), pts.get(1));
-                    } else if (n == 1 && prov != null) {
-                        segments.add(pts.get(0)); segments.add(prov);
+                    float[] dPoint = n >= 5 ? pts.get(4) : (volumeStage == 2 ? prov : null);
+                    List<float[]> basePts = new ArrayList<>();
+                    for (int i = 0; i < Math.min(n, 4); i++) basePts.add(pts.get(i));
+                    if (basePts.size() < 4 && prov != null && volumeStage == 0) {
+                        basePts.add(prov);
                     }
-                    if (n >= 3 || (n == 2 && prov != null)) {
-                        float[] a = pts.get(0);
-                        float[] uVec = sub(pts.get(1), a);
-                        float w = length(uVec);
-                        float[] u = normalize(uVec);
-                        float[] cPoint = n >= 3 ? pts.get(2) : prov;
-                        float[] cVec = sub(cPoint, a);
-                        float[] vVec = sub(cVec, scale(u, dot(cVec, u)));
-                        float depth = length(vVec);
-                        float[] v = normalize(vVec);
-                        float h = dPoint != null ? Math.abs(dPoint[1] - a[1]) : 0;
-                        float upSign = dPoint != null && dPoint[1] < a[1] ? -1 : 1;
-                        float[] up = {0, upSign, 0};
-                        float[][] base = new float[4][];
-                        float[][] top = new float[4][];
-                        int[][] ij = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
-                        for (int i = 0; i < 4; i++) {
-                            base[i] = add(a, add(scale(u, ij[i][0] * w),
-                                    scale(v, ij[i][1] * depth)));
-                            top[i] = add(base[i], scale(up, h));
-                        }
-                        for (int i = 0; i < 4; i++) {
-                            segments.add(base[i]); segments.add(base[(i + 1) % 4]);
-                            if (h > 0) {
-                                segments.add(top[i]); segments.add(top[(i + 1) % 4]);
-                                segments.add(base[i]); segments.add(top[i]);
-                            }
-                        }
-                        segmentLabel(items, mvp, base[1], base[2]);
+                    for (int i = 0; i + 1 < basePts.size(); i++) {
+                        segments.add(basePts.get(i));
+                        segments.add(basePts.get(i + 1));
+                        segmentLabel(items, mvp, basePts.get(i), basePts.get(i + 1));
+                    }
+                    if (basePts.size() == 4) {
+                        segments.add(basePts.get(3));
+                        segments.add(basePts.get(0));
+                        segmentLabel(items, mvp, basePts.get(3), basePts.get(0));
+                        float h = dPoint != null ? Math.abs(dPoint[1] - basePts.get(0)[1]) : 0;
+                        float upSign = dPoint != null && dPoint[1] < basePts.get(0)[1] ? -1 : 1;
                         if (h > 0) {
-                            segmentLabel(items, mvp, base[0], top[0]);
-                            double surface = 2.0 * (w * depth + w * h + depth * h);
-                            double volume = Math.abs(dot(uVec,
-                                    cross(vVec, scale(up, h))));
+                            float[][] top = new float[4][];
+                            for (int i = 0; i < 4; i++) {
+                                top[i] = add(basePts.get(i), new float[]{0, upSign * h, 0});
+                            }
+                            for (int i = 0; i < 4; i++) {
+                                segments.add(top[i]);
+                                segments.add(top[(i + 1) % 4]);
+                                segments.add(basePts.get(i));
+                                segments.add(top[i]);
+                            }
+                            segmentLabel(items, mvp, basePts.get(0), top[0]);
+                            float[] crossSum = {0, 0, 0};
+                            double perimeter = 0;
+                            for (int i = 0; i < 4; i++) {
+                                float[] a = basePts.get(i);
+                                float[] b = basePts.get((i + 1) % 4);
+                                crossSum = add(crossSum, cross(a, b));
+                                perimeter += dist(a, b);
+                            }
+                            double baseArea = length(crossSum) / 2.0;
+                            double volume = baseArea * h;
+                            double surface = 2 * baseArea + perimeter * h;
                             addLabel(items, mvp,
                                     "S = " + fmtArea(surface) + "  V = " + fmtVolume(volume),
                                     top[2], true);
-                            result = "体積: " + fmt(w) + " \u00d7 " + fmt(depth) + " \u00d7 " + fmt(h)
+                            result = "体積: 高さ " + fmt(h)
                                     + " / S = " + fmtArea(surface)
                                     + " / V = " + fmtVolume(volume);
-                        } else {
-                            result = "体積: " + fmt(w) + " \u00d7 " + fmt(depth);
                         }
                     }
                     break;
@@ -1928,7 +1944,7 @@ echo "== ビルド =="
 rm -rf gen obj dexout res.zip base.apk aligned.apk
 mkdir gen obj dexout
 aapt2 compile --no-crunch --dir res -o res.zip
-aapt2 link -o base.apk -I "$AJ" --manifest AndroidManifest.xml res.zip --java gen --min-sdk-version 24 --target-sdk-version 34 --version-code 79 --version-name 1.1
+aapt2 link -o base.apk -I "$AJ" --manifest AndroidManifest.xml res.zip --java gen --min-sdk-version 24 --target-sdk-version 34 --version-code 83 --version-name 1.5
 javac -encoding UTF-8 -source 8 -target 8 -cp "$AJ:arcore-classes.jar" -d obj $(find src gen -name '*.java')
 d8 --release --min-api 24 --lib "$AJ" --output dexout $(find obj -name '*.class') arcore-classes.jar
 zip -qj base.apk dexout/classes.dex
