@@ -24,8 +24,8 @@ cat > AndroidManifest.xml <<'EOF_0'
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.workbenchnote.arruler"
-    android:versionCode="83"
-    android:versionName="1.5">
+    android:versionCode="84"
+    android:versionName="1.6">
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-feature android:name="android.hardware.camera.ar" android:required="true" />
@@ -34,7 +34,7 @@ cat > AndroidManifest.xml <<'EOF_0'
         <package android:name="com.google.ar.core" />
         <package android:name="com.android.vending" />
     </queries>
-    <application
+    <application android:hasFragileUserData="true"
         android:label="カメラ定規"
         android:icon="@mipmap/icon"
         android:extractNativeLibs="true"
@@ -1944,7 +1944,7 @@ echo "== ビルド =="
 rm -rf gen obj dexout res.zip base.apk aligned.apk
 mkdir gen obj dexout
 aapt2 compile --no-crunch --dir res -o res.zip
-aapt2 link -o base.apk -I "$AJ" --manifest AndroidManifest.xml res.zip --java gen --min-sdk-version 24 --target-sdk-version 34 --version-code 83 --version-name 1.5
+aapt2 link -o base.apk -I "$AJ" --manifest AndroidManifest.xml res.zip --java gen --min-sdk-version 24 --target-sdk-version 34 --version-code 84 --version-name 1.6
 javac -encoding UTF-8 -source 8 -target 8 -cp "$AJ:arcore-classes.jar" -d obj $(find src gen -name '*.java')
 d8 --release --min-api 24 --lib "$AJ" --output dexout $(find obj -name '*.class') arcore-classes.jar
 zip -qj base.apk dexout/classes.dex
